@@ -18,6 +18,9 @@ import { recordPayment } from '@/lib/stay/services/financialService';
 import { getStayMessage } from '@/lib/stay/validationMessages';
 import type { Room, RoomType, Guest, Booking, PaymentMethod, StayPayment } from '@/lib/stay/types';
 import { PaymentReceiptModal } from '../payments/PaymentReceiptModal';
+import { AadhaarQrScannerModal } from '../verification/AadhaarQrScannerModal';
+import { CustomerVerificationModal, type VerificationResult } from '../verification/CustomerVerificationModal';
+import type { AadhaarParsedData } from '@/lib/stay/services/aadhaarQrService';
 import { 
   User, 
   Calendar, 
@@ -29,7 +32,11 @@ import {
   DoorOpen, 
   Sparkles, 
   Phone, 
-  Search 
+  Search,
+  Camera,
+  ShieldCheck,
+  CheckCircle2,
+  MapPin
 } from 'lucide-react';
 
 interface NewBookingDialogProps {
@@ -61,6 +68,17 @@ export const NewBookingDialog: React.FC<NewBookingDialogProps> = ({
   const [existingGuest, setExistingGuest] = useState<Guest | null>(null);
   const [guestSearchResults, setGuestSearchResults] = useState<Guest[]>([]);
   const [isSearchingGuest, setIsSearchingGuest] = useState(false);
+
+  // Aadhaar QR & Verification State
+  const [isAadhaarScannerOpen, setIsAadhaarScannerOpen] = useState(false);
+  const [isVerificationModalOpen, setIsVerificationModalOpen] = useState(false);
+  const [isGuestVerified, setIsGuestVerified] = useState(false);
+  const [verificationMethod, setVerificationMethod] = useState<'aadhaar_qr' | 'aadhaar_otp' | 'mobile_otp' | 'id_photo' | 'manual' | undefined>(undefined);
+  const [scannedAadhaar, setScannedAadhaar] = useState<string>('');
+  const [guestAddress, setGuestAddress] = useState<string>('');
+  const [guestGender, setGuestGender] = useState<'male' | 'female' | 'transgender' | 'other' | undefined>(undefined);
+  const [guestDob, setGuestDob] = useState<string>('');
+  const [guestIdPhotoUrl, setGuestIdPhotoUrl] = useState<string>('');
 
   // Room & Category
   const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
@@ -236,7 +254,37 @@ export const NewBookingDialog: React.FC<NewBookingDialogProps> = ({
     setExistingGuest(g);
     setGuestName(g.name);
     setGuestPhone(g.phone);
+    if (g.is_verified) {
+      setIsGuestVerified(true);
+      setVerificationMethod(g.verification_method);
+    }
+    if (g.id_number) setScannedAadhaar(g.id_number);
+    if (g.address) setGuestAddress(g.address);
     setGuestSearchResults([]);
+  };
+
+  // Handle scanned Aadhaar QR data
+  const handleAadhaarParsed = (data: AadhaarParsedData) => {
+    if (data.name) setGuestName(data.name);
+    if (data.aadhaarNumber) setScannedAadhaar(data.aadhaarNumber);
+    if (data.address) setGuestAddress(data.address);
+    if (data.gender) setGuestGender(data.gender);
+    if (data.dob || data.yob) setGuestDob(data.dob || data.yob || '');
+    setIsGuestVerified(true);
+    setVerificationMethod('aadhaar_qr');
+    // Clear any guest name validation error
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      delete next.guestName;
+      return next;
+    });
+  };
+
+  // Handle customer verification result
+  const handleGuestVerified = (res: VerificationResult) => {
+    setIsGuestVerified(res.isVerified);
+    setVerificationMethod(res.method);
+    if (res.idPhotoUrl) setGuestIdPhotoUrl(res.idPhotoUrl);
   };
 
   // Form submission handler
@@ -296,6 +344,15 @@ export const NewBookingDialog: React.FC<NewBookingDialogProps> = ({
           business_id: businessId,
           name: guestName.trim(),
           phone: guestPhone.trim(),
+          address: guestAddress || undefined,
+          id_type: scannedAadhaar ? 'aadhaar' : undefined,
+          id_number: scannedAadhaar || undefined,
+          gender: guestGender,
+          dob_or_yob: guestDob || undefined,
+          is_verified: isGuestVerified,
+          verification_method: verificationMethod,
+          verification_timestamp: isGuestVerified ? now : undefined,
+          id_photo_url: guestIdPhotoUrl || undefined,
           created_at: now,
           updated_at: now,
           sync_status: 'pending',
@@ -599,20 +656,80 @@ export const NewBookingDialog: React.FC<NewBookingDialogProps> = ({
           </div>
         </div>
 
-        {/* SECTION 3: Guest Registration */}
+        {/* SECTION 3: Guest Registration & Identity Verification */}
         <div className="p-3.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 rounded-xl space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-              <User className="w-3.5 h-3.5 text-violet-600" />
-              <span>{isMarathi ? 'पाहुण्याची माहिती (Guest Profile)' : 'Guest Profile'}</span>
-            </span>
-            {existingGuest && (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
-                <Check className="w-3 h-3" />
-                <span>{isMarathi ? 'जुने पाहुणे (Existing Guest)' : 'Existing Guest'}</span>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/60 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5 text-violet-600" />
+                <span>{isMarathi ? 'पाहुण्याची माहिती व पडताळणी' : 'Guest Details & Identity'}</span>
               </span>
-            )}
+              {existingGuest && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
+                  <Check className="w-3 h-3" />
+                  <span>{isMarathi ? 'जुने पाहुणे' : 'Existing Guest'}</span>
+                </span>
+              )}
+            </div>
+
+            {/* Quick Action Buttons: Scan Aadhaar & Verify Customer */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setIsAadhaarScannerOpen(true)}
+                className="py-1 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                title="Scan Aadhaar QR"
+              >
+                <Camera className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{isMarathi ? 'आधार स्कॅन' : 'Scan Aadhaar'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsVerificationModalOpen(true)}
+                className={`py-1 px-2.5 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer border ${
+                  isGuestVerified
+                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                    : 'bg-violet-50 hover:bg-violet-100 text-violet-800 border-violet-300'
+                }`}
+                title="Verify Guest Authenticity"
+              >
+                <ShieldCheck className={`w-3.5 h-3.5 ${isGuestVerified ? 'text-emerald-700' : 'text-violet-600'}`} />
+                <span>
+                  {isGuestVerified
+                    ? isMarathi ? 'सत्यापित ✓' : 'Verified ✓'
+                    : isMarathi ? 'पडताळणी (OTP)' : 'Verify OTP'}
+                </span>
+              </button>
+            </div>
           </div>
+
+          {/* Verification / Aadhaar Status Pill */}
+          {(isGuestVerified || scannedAadhaar) && (
+            <div className="p-2.5 bg-emerald-50/80 border border-emerald-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="font-bold">
+                  {scannedAadhaar ? (
+                    <>आधार: <span className="font-mono">{scannedAadhaar}</span></>
+                  ) : (
+                    'पाहुणे सत्यापित'
+                  )}
+                  {verificationMethod && (
+                    <span className="font-normal text-[11px] text-emerald-700 ml-1.5">
+                      ({verificationMethod === 'aadhaar_qr' ? 'Aadhaar QR' : verificationMethod === 'mobile_otp' ? 'Mobile OTP' : 'ID Verified'})
+                    </span>
+                  )}
+                </span>
+              </div>
+              {guestAddress && (
+                <div className="flex items-center gap-1 text-[11px] text-emerald-800 max-w-sm truncate">
+                  <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
+                  <span className="truncate">{guestAddress}</span>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 relative">
             <div>
@@ -778,6 +895,27 @@ export const NewBookingDialog: React.FC<NewBookingDialogProps> = ({
           </Button>
         </div>
       </form>
+
+      {/* Aadhaar QR Scanner Modal */}
+      {isAadhaarScannerOpen && (
+        <AadhaarQrScannerModal
+          isOpen={isAadhaarScannerOpen}
+          onClose={() => setIsAadhaarScannerOpen(false)}
+          onSuccess={handleAadhaarParsed}
+        />
+      )}
+
+      {/* Customer Identity & OTP Verification Modal */}
+      {isVerificationModalOpen && (
+        <CustomerVerificationModal
+          isOpen={isVerificationModalOpen}
+          onClose={() => setIsVerificationModalOpen(false)}
+          guestName={guestName}
+          guestPhone={guestPhone}
+          aadhaarNumber={scannedAadhaar}
+          onVerified={handleGuestVerified}
+        />
+      )}
     </Modal>
   );
 };

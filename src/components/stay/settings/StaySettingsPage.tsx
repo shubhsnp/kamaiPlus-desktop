@@ -12,7 +12,7 @@ import { db } from '@/lib/db';
 import { roomTypeRepository } from '@/lib/stay/repositories/roomTypeRepository';
 import type { StaySettings, RoomType } from '@/lib/stay/types';
 import { showAlert } from '@/lib/ui/dialogs';
-import { Building2, Plus, Edit2, Save, RefreshCw, Check, Clock, Sparkles, BarChart3 } from 'lucide-react';
+import { Building2, Plus, Edit2, Save, RefreshCw, Check, Clock, Sparkles, BarChart3, ShieldCheck, KeyRound, Camera, QrCode } from 'lucide-react';
 import { HousekeepingBoard } from '../housekeeping/HousekeepingBoard';
 import { StayReportsPage } from '../reports/StayReportsPage';
 
@@ -34,6 +34,12 @@ export const StaySettingsPage: React.FC = () => {
   const [checkInTime, setCheckInTime] = useState('12:00');
   const [checkOutTime, setCheckOutTime] = useState('11:00');
   const [bookingPrefix, setBookingPrefix] = useState('STY');
+
+  // Aadhaar e-KYC & Verification state
+  const [ekycProvider, setEkycProvider] = useState<'none' | 'surepass' | 'zoop' | 'sandbox' | 'custom'>('none');
+  const [ekycApiKey, setEkycApiKey] = useState('');
+  const [ekycApiSecret, setEkycApiSecret] = useState('');
+  const [verificationMode, setVerificationMode] = useState<'flexible' | 'mobile_otp' | 'aadhaar_qr' | 'strict_otp'>('flexible');
 
   // Room categories
   const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
@@ -60,6 +66,10 @@ export const StaySettingsPage: React.FC = () => {
         if (settings.default_check_in_time) setCheckInTime(settings.default_check_in_time);
         if (settings.default_check_out_time) setCheckOutTime(settings.default_check_out_time);
         if (settings.booking_reference_prefix) setBookingPrefix(settings.booking_reference_prefix);
+        if (settings.aadhaar_ekyc_provider) setEkycProvider(settings.aadhaar_ekyc_provider);
+        if (settings.aadhaar_ekyc_api_key) setEkycApiKey(settings.aadhaar_ekyc_api_key);
+        if (settings.aadhaar_ekyc_api_secret) setEkycApiSecret(settings.aadhaar_ekyc_api_secret);
+        if (settings.default_verification_mode) setVerificationMode(settings.default_verification_mode);
       } else {
         if (business?.name) {
           setPropertyName(business.name);
@@ -96,6 +106,10 @@ export const StaySettingsPage: React.FC = () => {
         booking_reference_prefix: bookingPrefix.trim().toUpperCase() || 'STY',
         next_booking_sequence: existing?.next_booking_sequence || 1000,
         advance_deposit_enabled: existing?.advance_deposit_enabled ?? true,
+        aadhaar_ekyc_provider: ekycProvider,
+        aadhaar_ekyc_api_key: ekycApiKey.trim(),
+        aadhaar_ekyc_api_secret: ekycApiSecret.trim(),
+        default_verification_mode: verificationMode,
         currency: 'INR',
         timezone: 'Asia/Kolkata',
         created_at: existing?.created_at || now,
@@ -297,8 +311,114 @@ export const StaySettingsPage: React.FC = () => {
               required
             />
           </div>
+        </Card>
 
-          <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
+        <div className="h-4" />
+
+        {/* Verification & e-KYC Settings Card */}
+        <Card className="p-4 sm:p-5 border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              <h2 className="text-sm font-black text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+                {isMarathi ? 'ग्राहक पडताळणी आणि आधार e-KYC सेटिंग्ज' : 'Guest Verification & Aadhaar e-KYC'}
+              </h2>
+            </div>
+
+            {/* Active System Badges */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 text-emerald-900">
+                <Camera className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div>
+                  <p className="font-bold">{isMarathi ? 'आधार QR कॅमेरा स्कॅनर' : 'Aadhaar QR Camera'}</p>
+                  <p className="text-[10px] text-emerald-700">{isMarathi ? 'सक्रिय (मोफत व जलद)' : 'Active (Free & Fast)'}</p>
+                </div>
+              </div>
+
+              <div className="p-2.5 bg-sky-50 border border-sky-200 rounded-xl flex items-center gap-2 text-sky-900">
+                <QrCode className="w-4 h-4 text-sky-600 shrink-0" />
+                <div>
+                  <p className="font-bold">{isMarathi ? 'हँडहेल्ड स्कॅनर गन' : 'USB Scanner Gun'}</p>
+                  <p className="text-[10px] text-sky-700">{isMarathi ? 'सक्रिय (प्लग अँड प्ले)' : 'Active (Plug & Play)'}</p>
+                </div>
+              </div>
+
+              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center gap-2 text-amber-900">
+                <KeyRound className="w-4 h-4 text-amber-600 shrink-0" />
+                <div>
+                  <p className="font-bold">{isMarathi ? 'WhatsApp / SMS OTP' : 'WhatsApp / SMS OTP'}</p>
+                  <p className="text-[10px] text-amber-700">{isMarathi ? 'सक्रिय (त्वरित सत्यापन)' : 'Active (Instant Verify)'}</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Provider and Mode Selection */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+              <div>
+                <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1">
+                  {isMarathi ? 'पडताळणी पद्धत (Verification Policy)' : 'Verification Policy'}
+                </label>
+                <select
+                  value={verificationMode}
+                  onChange={(e) => setVerificationMode(e.target.value as any)}
+                  className="w-full bg-white dark:bg-slate-900 border border-slate-300 rounded-lg px-3 py-2 text-xs font-semibold focus:outline-none focus:border-violet-600 min-h-[38px] cursor-pointer"
+                >
+                  <option value="flexible">
+                    {isMarathi ? 'लवचिक: आधार QR किंवा मोबाईल OTP (शिफारस केलेले)' : 'Flexible: Aadhaar QR or Mobile OTP (Recommended)'}
+                  </option>
+                  <option value="mobile_otp">
+                    {isMarathi ? 'मोबाईल OTP आवश्यक' : 'Mobile OTP Preferred'}
+                  </option>
+                  <option value="aadhaar_qr">
+                    {isMarathi ? 'आधार QR स्कॅन आवश्यक' : 'Aadhaar QR Scan Preferred'}
+                  </option>
+                  <option value="strict_otp">
+                    {isMarathi ? 'कडक: OTP पडताळणी अनिवार्य' : 'Strict: OTP Verification Mandatory'}
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1">
+                  {isMarathi ? 'आधार e-KYC API प्रदाता (UIDAI Partner)' : 'Aadhaar e-KYC API Provider'}
+                </label>
+                <select
+                  value={ekycProvider}
+                  onChange={(e) => setEkycProvider(e.target.value as any)}
+                  className="w-full bg-white dark:bg-slate-900 border border-slate-300 rounded-lg px-3 py-2 text-xs font-semibold focus:outline-none focus:border-violet-600 min-h-[38px] cursor-pointer"
+                >
+                  <option value="none">
+                    {isMarathi ? 'कोणतीही नाही (स्थानिक WhatsApp/SMS OTP वापरा)' : 'None (Use Instant WhatsApp/SMS Mobile OTP)'}
+                  </option>
+                  <option value="surepass">Surepass.io (UIDAI Authorized)</option>
+                  <option value="zoop">Zoop.one (UIDAI e-KYC Gateway)</option>
+                  <option value="sandbox">Sandbox.co.in</option>
+                  <option value="custom">Custom Webhook API</option>
+                </select>
+              </div>
+            </div>
+
+            {/* API Credentials (Only shown if provider selected) */}
+            {ekycProvider !== 'none' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-3 bg-violet-50/50 border border-violet-200 rounded-xl animate-in fade-in">
+                <Input
+                  label={isMarathi ? 'API Key / Token' : 'Provider API Key / Token'}
+                  type="password"
+                  value={ekycApiKey}
+                  onChange={(e) => setEkycApiKey(e.target.value)}
+                  placeholder="Bearer token or API Key"
+                />
+                <Input
+                  label={isMarathi ? 'Client Secret / ID (ऐच्छिक)' : 'Client Secret / ID (Optional)'}
+                  type="password"
+                  value={ekycApiSecret}
+                  onChange={(e) => setEkycApiSecret(e.target.value)}
+                  placeholder="Client secret if required"
+                />
+              </div>
+            )}
+          </Card>
+
+          <div className="flex justify-end pt-3">
             <Button
               type="submit"
               variant="primary"
@@ -307,11 +427,10 @@ export const StaySettingsPage: React.FC = () => {
               className="bg-violet-600 hover:bg-violet-700 text-white font-bold flex items-center gap-1.5 min-h-[40px] px-6"
             >
               <Save className="w-4 h-4" />
-              <span>{isMarathi ? 'सेटिंग्ज जतन करा' : 'Save Policies'}</span>
+              <span>{isMarathi ? 'सर्व सेटिंग्ज जतन करा' : 'Save All Settings'}</span>
             </Button>
           </div>
-        </Card>
-      </form>
+        </form>
 
       {/* Room Categories Management Card */}
       <Card className="p-4 sm:p-5 border-slate-200 dark:border-slate-800 space-y-4">

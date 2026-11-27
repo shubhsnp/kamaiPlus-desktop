@@ -118,6 +118,15 @@ export interface Guest {
   id_number?: string;
   nationality?: string;
   address?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  gender?: 'male' | 'female' | 'transgender' | 'other';
+  dob_or_yob?: string;
+  is_verified?: boolean;
+  verification_method?: 'aadhaar_qr' | 'aadhaar_otp' | 'mobile_otp' | 'id_photo' | 'manual';
+  verification_timestamp?: string;
+  id_photo_url?: string;
   notes?: string;
   created_at: string;
   updated_at: string;
@@ -362,6 +371,12 @@ export interface StaySettings {
 
   currency: string;         // "INR"
   timezone: string;         // e.g. "Asia/Kolkata"
+
+  /** Aadhaar e-KYC & Verification Provider */
+  aadhaar_ekyc_provider?: 'none' | 'surepass' | 'zoop' | 'sandbox' | 'custom';
+  aadhaar_ekyc_api_key?: string;
+  aadhaar_ekyc_api_secret?: string;
+  default_verification_mode?: 'flexible' | 'mobile_otp' | 'aadhaar_qr' | 'strict_otp';
 
   created_at: string;
   updated_at: string;
