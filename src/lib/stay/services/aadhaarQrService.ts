@@ -2,17 +2,21 @@
  * Aadhaar QR Parser Service
  *
  * Decodes and standardizes Indian Aadhaar QR codes scanned from:
- * 1. Physical Aadhaar cards & PVC cards
+ * 1. Physical Aadhaar cards & PVC cards (both older XML format and modern UIDAI Secure QR)
  * 2. e-Aadhaar PDF printouts
  * 3. mAadhaar digital displays
  *
- * Supports XML-based QR, Secure byte streams, JSON, and text-based formats.
+ * Supports:
+ * - UIDAI Secure QR Code (BigInteger decimal string -> byte stream -> zlib/deflate decompressed fields)
+ * - XML-based QR codes (<PrintLetterBarcodeData ... />)
+ * - JSON and key-value plain text formats
+ *
  * Enforces UIDAI privacy guidelines by masking Aadhaar numbers (XXXX-XXXX-1234).
  */
 
 export interface AadhaarParsedData {
   raw: string;
-  format: 'xml' | 'secure_qr' | 'json' | 'text';
+  format: 'secure_qr' | 'xml' | 'json' | 'text';
   name: string;
   aadhaarNumber?: string;       // Masked format: "XXXX-XXXX-1234"
   last4Digits?: string;         // "1234"
@@ -29,6 +33,7 @@ export interface AadhaarParsedData {
   district?: string;
   state?: string;
   pincode?: string;
+  photoBase64?: string;         // Extracted JPEG photo if present
 }
 
 /**
@@ -41,6 +46,233 @@ export function maskAadhaar(rawDigits: string): string {
     return `XXXX-XXXX-${last4}`;
   }
   return rawDigits;
+}
+
+/**
+ * Convert BigInt decimal string to Uint8Array bytes
+ */
+function bigIntStringToBytes(bigIntStr: string): Uint8Array {
+  let hex = BigInt(bigIntStr).toString(16);
+  if (hex.length % 2 !== 0) hex = '0' + hex;
+  const len = hex.length / 2;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+/**
+ * Decompress deflate compressed bytes using native DecompressionStream
+ */
+async function decompressDeflateBytes(bytes: Uint8Array): Promise<Uint8Array | null> {
+  // Try 'deflate' (standard zlib header)
+  try {
+    const ds = new DecompressionStream('deflate');
+    const writer = ds.writable.getWriter();
+    writer.write(bytes as any);
+    writer.close();
+    const reader = ds.readable.getReader();
+    const chunks: Uint8Array[] = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) chunks.push(value);
+    }
+    const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+    const combined = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const c of chunks) {
+      combined.set(c, offset);
+      offset += c.length;
+    }
+    return combined;
+  } catch {
+    // Try 'deflate-raw' (no zlib wrapper header)
+    try {
+      const ds = new DecompressionStream('deflate-raw');
+      const writer = ds.writable.getWriter();
+      writer.write(bytes as any);
+      writer.close();
+      const reader = ds.readable.getReader();
+      const chunks: Uint8Array[] = [];
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) chunks.push(value);
+      }
+      const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+      const combined = new Uint8Array(totalLen);
+      let offset = 0;
+      for (const c of chunks) {
+        combined.set(c, offset);
+        offset += c.length;
+      }
+      return combined;
+    } catch {
+      return null;
+    }
+  }
+}
+
+/**
+ * Extract fields separated by byte 255 (0xFF) from decompressed UIDAI Secure QR
+ */
+function extractSecureQrFields(decompressed: Uint8Array): { fields: string[]; photoBytes?: Uint8Array } {
+  const fields: string[] = [];
+  let currentStart = 0;
+  let photoStartIdx = -1;
+
+  for (let i = 0; i < decompressed.length; i++) {
+    if (decompressed[i] === 255) {
+      const slice = decompressed.subarray(currentStart, i);
+      try {
+        const text = new TextDecoder('utf-8', { fatal: false }).decode(slice);
+        fields.push(text.trim());
+      } catch {
+        fields.push('');
+      }
+      currentStart = i + 1;
+
+      // In UIDAI specification, there are 16 text fields (indices 0 to 15).
+      // Any remaining bytes after the 16th field (byte 255) is the JPEG photo.
+      if (fields.length >= 16) {
+        photoStartIdx = currentStart;
+        break;
+      }
+    }
+  }
+
+  let photoBytes: Uint8Array | undefined;
+  if (photoStartIdx > 0 && photoStartIdx < decompressed.length) {
+    const rawPhoto = decompressed.subarray(photoStartIdx);
+    // Check for JPEG magic number (0xFF, 0xD8)
+    for (let j = 0; j < Math.min(rawPhoto.length - 1, 20); j++) {
+      if (rawPhoto[j] === 0xff && rawPhoto[j + 1] === 0xd8) {
+        photoBytes = rawPhoto.subarray(j);
+        break;
+      }
+    }
+  }
+
+  return { fields, photoBytes };
+}
+
+/**
+ * Parse modern UIDAI Secure QR Code (BigInt decimal or byte stream)
+ */
+async function parseSecureAadhaarQr(rawInput: string): Promise<AadhaarParsedData | null> {
+  const clean = rawInput.trim();
+
+  // Secure QR codes consist of a continuous numeric string (typically 300 to 5000 digits)
+  if (!/^\d{200,}$/.test(clean)) {
+    return null;
+  }
+
+  try {
+    const bytes = bigIntStringToBytes(clean);
+    const decompressed = await decompressDeflateBytes(bytes);
+    if (!decompressed || decompressed.length === 0) return null;
+
+    const { fields, photoBytes } = extractSecureQrFields(decompressed);
+    if (fields.length < 5) return null;
+
+    // Mapping per UIDAI Secure QR Spec:
+    // 0: Email/Mobile present indicator
+    // 1: Reference ID (last 4 digits + timestamp)
+    // 2: Name
+    // 3: DOB (DD-MM-YYYY)
+    // 4: Gender (M/F/T)
+    // 5: Care of
+    // 6: District
+    // 7: Landmark
+    // 8: House
+    // 9: Location
+    // 10: PIN code
+    // 11: Post office
+    // 12: State
+    // 13: Street
+    // 14: Sub-district
+    // 15: VTC (Village/Town/City)
+
+    const refId = fields[1] || '';
+    const last4 = refId.length >= 4 ? refId.slice(0, 4) : undefined;
+    const name = fields[2] || '';
+    const dob = fields[3] || '';
+    const genderCode = (fields[4] || '').toUpperCase();
+    const careOf = fields[5] || '';
+    const district = fields[6] || '';
+    const landmark = fields[7] || '';
+    const house = fields[8] || '';
+    const location = fields[9] || '';
+    const pincode = fields[10] || '';
+    const postOffice = fields[11] || '';
+    const state = fields[12] || '';
+    const street = fields[13] || '';
+    const subDistrict = fields[14] || '';
+    const vtc = fields[15] || '';
+
+    if (!name) return null;
+
+    let gender: 'male' | 'female' | 'other' | undefined;
+    if (genderCode.startsWith('M')) gender = 'male';
+    else if (genderCode.startsWith('F')) gender = 'female';
+    else if (genderCode) gender = 'other';
+
+    const addressParts = [
+      careOf,
+      house,
+      street,
+      landmark,
+      location,
+      vtc,
+      subDistrict,
+      district,
+      postOffice ? `PO: ${postOffice}` : '',
+      state,
+      pincode ? `PIN: ${pincode}` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+
+    let photoBase64: string | undefined;
+    if (photoBytes && photoBytes.length > 50) {
+      try {
+        let binary = '';
+        for (let i = 0; i < photoBytes.length; i++) {
+          binary += String.fromCharCode(photoBytes[i]);
+        }
+        photoBase64 = `data:image/jpeg;base64,${btoa(binary)}`;
+      } catch {
+        // photo base64 optional
+      }
+    }
+
+    return {
+      raw: rawInput,
+      format: 'secure_qr',
+      name,
+      aadhaarNumber: last4 ? `XXXX-XXXX-${last4}` : undefined,
+      last4Digits: last4,
+      gender,
+      dob: dob || undefined,
+      yob: dob ? dob.split(/[-/]/).pop() : undefined,
+      careOf: careOf || undefined,
+      address: addressParts || `${vtc || district || state}`,
+      house: house || undefined,
+      street: street || undefined,
+      locality: location || undefined,
+      landmark: landmark || undefined,
+      city: vtc || district || undefined,
+      district: district || undefined,
+      state: state || undefined,
+      pincode: pincode || undefined,
+      photoBase64,
+    };
+  } catch (err) {
+    console.warn('Secure QR parse error:', err);
+    return null;
+  }
 }
 
 /**
@@ -78,13 +310,11 @@ function parseXmlAadhaar(rawText: string): AadhaarParsedData | null {
   const state = extractXmlAttr(rawText, 'state');
   const pc = extractXmlAttr(rawText, 'pc');
 
-  // Map gender
   let gender: 'male' | 'female' | 'other' | undefined;
   if (genderCode === 'M' || genderCode === 'MALE') gender = 'male';
   else if (genderCode === 'F' || genderCode === 'FEMALE') gender = 'female';
   else if (genderCode) gender = 'other';
 
-  // Format full combined address
   const addressParts = [co, house, street, lm, loc, vtc, dist, state, pc ? `PIN: ${pc}` : '']
     .filter(Boolean)
     .join(', ');
@@ -173,7 +403,6 @@ function parseTextAadhaar(rawText: string): AadhaarParsedData | null {
 
   const resolvedName = name || lines[0];
   const uid = data['aadhaar'] || data['uid'] || data['id'];
-  const phone = data['phone'] || data['mobile'];
   const dob = data['dob'] || data['birth'];
   const address = data['address'] || lines.slice(1).join(', ');
 
@@ -192,22 +421,26 @@ function parseTextAadhaar(rawText: string): AadhaarParsedData | null {
 }
 
 /**
- * Master parser: tries all Aadhaar QR formats and returns clean structured data.
+ * Master parser: tries all Aadhaar QR formats (Secure QR, XML, JSON, Text)
  */
-export function parseAadhaarQrData(rawInput: string): AadhaarParsedData | null {
+export async function parseAadhaarQrData(rawInput: string): Promise<AadhaarParsedData | null> {
   if (!rawInput || typeof rawInput !== 'string') return null;
 
   const trimmed = rawInput.trim();
 
-  // 1. Try standard XML Aadhaar QR format
+  // 1. Try UIDAI Modern Secure QR Code (BigInt Decimal string)
+  const secureResult = await parseSecureAadhaarQr(trimmed);
+  if (secureResult) return secureResult;
+
+  // 2. Try standard XML Aadhaar QR format
   const xmlResult = parseXmlAadhaar(trimmed);
   if (xmlResult) return xmlResult;
 
-  // 2. Try JSON format
+  // 3. Try JSON format
   const jsonResult = parseJsonAadhaar(trimmed);
   if (jsonResult) return jsonResult;
 
-  // 3. Try plain text format
+  // 4. Try plain text format
   const textResult = parseTextAadhaar(trimmed);
   if (textResult) return textResult;
 

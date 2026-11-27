@@ -17,13 +17,19 @@ import {
   User,
   MapPin,
   Calendar,
-  X
+  SwitchCamera,
+  Check
 } from 'lucide-react';
 
 interface AadhaarQrScannerModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (data: AadhaarParsedData) => void;
+}
+
+interface CameraDevice {
+  id: string;
+  label: string;
 }
 
 export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
@@ -36,90 +42,66 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
 
   const [activeTab, setActiveTab] = useState<'camera' | 'usb' | 'file'>('camera');
   const [parsedData, setParsedData] = useState<AadhaarParsedData | null>(null);
+  const [rawScannedText, setRawScannedText] = useState<string | null>(null);
+  const [manualNameInput, setManualNameInput] = useState('');
   const [scannerError, setScannerError] = useState<string | null>(null);
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [usbInputText, setUsbInputText] = useState('');
   const [isProcessingFile, setIsProcessingFile] = useState(false);
 
+  // Available camera devices list
+  const [cameraDevices, setCameraDevices] = useState<CameraDevice[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string>('');
+
   const html5QrCodeRef = useRef<any>(null);
+  const isStartingRef = useRef<boolean>(false);
   const readerElementId = 'aadhaar-qr-reader-region';
 
   // Handle successful QR detection
-  const handleDecodedText = useCallback((decodedText: string) => {
+  const handleDecodedText = useCallback(async (decodedText: string) => {
     setScannerError(null);
-    const result = parseAadhaarQrData(decodedText);
-    if (result && result.name) {
-      setParsedData(result);
-      // Play a soft audio beep if supported
-      try {
-        const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-        const osc = audioCtx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(800, audioCtx.currentTime);
-        osc.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.15);
-      } catch {
-        // audio context optional
+    setRawScannedText(decodedText);
+
+    try {
+      const result = await parseAadhaarQrData(decodedText);
+      if (result && result.name) {
+        setParsedData(result);
+        // Play soft audio beep
+        try {
+          const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+          const osc = audioCtx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+          osc.connect(audioCtx.destination);
+          osc.start();
+          osc.stop(audioCtx.currentTime + 0.15);
+        } catch {
+          // audio context optional
+        }
+      } else {
+        setScannerError(
+          isMarathi 
+            ? 'QR कोड वाचला, परंतु वैध आधार डेटा आढळला नाही. कृपया पुन्हा प्रयत्न करा.' 
+            : 'QR scanned, but could not parse valid Aadhaar data. Please hold steady or try again.'
+        );
       }
-    } else {
+    } catch (err: unknown) {
+      console.error('Decode error:', err);
       setScannerError(
         isMarathi 
-          ? 'QR कोड वाचला, परंतु वैध आधार डेटा आढळला नाही. कृपया पुन्हा प्रयत्न करा.' 
-          : 'QR scanned, but could not parse valid Aadhaar data. Please try again.'
+          ? 'डेटा प्रक्रिया करताना त्रुटी आली. कृपया पुन्हा स्कॅन करा.' 
+          : 'Error decoding QR data. Please try again.'
       );
     }
   }, [isMarathi]);
 
-  // Start Camera scanner
-  const startCamera = useCallback(async () => {
-    try {
-      setScannerError(null);
-      // Dynamically import Html5Qrcode to avoid SSR issues
-      const { Html5Qrcode } = await import('html5-qrcode');
-
-      if (html5QrCodeRef.current) {
-        try {
-          await html5QrCodeRef.current.stop();
-        } catch {
-          // ignore
-        }
-      }
-
-      const qrCode = new Html5Qrcode(readerElementId);
-      html5QrCodeRef.current = qrCode;
-
-      await qrCode.start(
-        { facingMode: 'environment' },
-        {
-          fps: 10,
-          qrbox: { width: 280, height: 280 },
-        },
-        (decodedText: string) => {
-          handleDecodedText(decodedText);
-        },
-        () => {
-          // scanning frame - ignore non-matching frames
-        }
-      );
-
-      setIsCameraActive(true);
-    } catch (err: unknown) {
-      console.warn('Camera start error:', err);
-      setIsCameraActive(false);
-      setScannerError(
-        isMarathi
-          ? 'कॅमेरा सुरू करता आला नाही. कृपया कॅमेरा परवानगी तपासा किंवा स्कॅनर गन वापरा.'
-          : 'Could not access camera. Please check camera permissions or use USB Scanner gun.'
-      );
-    }
-  }, [handleDecodedText, isMarathi]);
-
-  // Stop camera scanner
+  // Stop camera scanner safely
   const stopCamera = useCallback(async () => {
     if (html5QrCodeRef.current) {
       try {
-        await html5QrCodeRef.current.stop();
+        if (html5QrCodeRef.current.isScanning) {
+          await html5QrCodeRef.current.stop();
+        }
         await html5QrCodeRef.current.clear();
       } catch {
         // ignore
@@ -128,6 +110,131 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
     }
     setIsCameraActive(false);
   }, []);
+
+  // Start Camera scanner with robust device enumeration and fallbacks
+  const startCamera = useCallback(async (preferredCameraId?: string) => {
+    if (isStartingRef.current) return;
+    isStartingRef.current = true;
+
+    try {
+      setScannerError(null);
+      await stopCamera();
+
+      // Dynamically import Html5Qrcode to avoid SSR issues
+      const { Html5Qrcode } = await import('html5-qrcode');
+
+      // 1. Enumerate available video input devices
+      let devices: CameraDevice[] = [];
+      try {
+        const found = await Html5Qrcode.getCameras();
+        if (found && found.length > 0) {
+          devices = found.map((d: any) => ({
+            id: d.id,
+            label: d.label || `Camera ${d.id.slice(0, 5)}`,
+          }));
+          setCameraDevices(devices);
+        }
+      } catch (camErr) {
+        console.warn('Could not list cameras:', camErr);
+      }
+
+      // 2. Select target camera
+      let targetCameraConfig: any = null;
+
+      if (preferredCameraId) {
+        targetCameraConfig = preferredCameraId;
+      } else if (selectedCameraId) {
+        targetCameraConfig = selectedCameraId;
+      } else if (devices.length > 0) {
+        // Look for rear/environment camera first, otherwise first available
+        const backCam = devices.find(d => 
+          d.label.toLowerCase().includes('back') || 
+          d.label.toLowerCase().includes('rear') || 
+          d.label.toLowerCase().includes('environment')
+        );
+        targetCameraConfig = backCam ? backCam.id : devices[0].id;
+        setSelectedCameraId(targetCameraConfig);
+      } else {
+        // Fallback to front camera or ideal environment (not exact!)
+        targetCameraConfig = { facingMode: 'user' };
+      }
+
+      const qrCode = new Html5Qrcode(readerElementId, {
+        experimentalFeatures: {
+          useBarCodeDetectorIfSupported: true,
+        },
+        verbose: false,
+      });
+      html5QrCodeRef.current = qrCode;
+
+      const qrBoxFunction = (viewfinderWidth: number, viewfinderHeight: number) => {
+        const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+        const edge = Math.max(200, Math.floor(minEdge * 0.85));
+        return { width: edge, height: edge };
+      };
+
+      const scanConfig = {
+        fps: 15,
+        qrbox: qrBoxFunction,
+        aspectRatio: 1.0,
+      };
+
+      try {
+        await qrCode.start(
+          targetCameraConfig,
+          scanConfig,
+          (decodedText: string) => {
+            handleDecodedText(decodedText);
+          },
+          () => {
+            // scanning frame
+          }
+        );
+        setIsCameraActive(true);
+      } catch (startErr: unknown) {
+        console.warn('First camera start failed, retrying with user facing fallback...', startErr);
+        // Fallback: try user-facing or simple true
+        try {
+          await qrCode.start(
+            { facingMode: 'user' },
+            scanConfig,
+            (decodedText: string) => {
+              handleDecodedText(decodedText);
+            },
+            () => {}
+          );
+          setIsCameraActive(true);
+        } catch (fallbackErr: unknown) {
+          console.warn('User facing start failed, retrying with any camera...', fallbackErr);
+          await qrCode.start(
+            { video: true } as any,
+            scanConfig,
+            (decodedText: string) => {
+              handleDecodedText(decodedText);
+            },
+            () => {}
+          );
+          setIsCameraActive(true);
+        }
+      }
+    } catch (err: unknown) {
+      console.error('Camera start final error:', err);
+      setIsCameraActive(false);
+      setScannerError(
+        isMarathi
+          ? 'कॅमेरा सुरू करता आला नाही. कृपया ब्राउझरमध्ये कॅमेरा परवानगी (Allow Camera) द्या किंवा स्कॅनर गन वापरा.'
+          : 'Could not access camera. Please allow camera permissions in your browser or use USB scanner gun.'
+      );
+    } finally {
+      isStartingRef.current = false;
+    }
+  }, [handleDecodedText, isMarathi, selectedCameraId, stopCamera]);
+
+  // Handle camera device switch
+  const handleCameraChange = async (cameraId: string) => {
+    setSelectedCameraId(cameraId);
+    await startCamera(cameraId);
+  };
 
   // Control camera on tab switch and modal open/close
   useEffect(() => {
@@ -149,10 +256,10 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
   }, [stopCamera]);
 
   // Handle USB Barcode gun input
-  const handleUsbSubmit = (e: React.FormEvent) => {
+  const handleUsbSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!usbInputText.trim()) return;
-    handleDecodedText(usbInputText);
+    await handleDecodedText(usbInputText);
   };
 
   // Handle file upload
@@ -166,13 +273,13 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
       const { Html5Qrcode } = await import('html5-qrcode');
       const tempScanner = new Html5Qrcode('aadhaar-temp-file-scanner');
       const decodedText = await tempScanner.scanFile(file, true);
-      handleDecodedText(decodedText);
+      await handleDecodedText(decodedText);
       await tempScanner.clear();
     } catch (err: unknown) {
       setScannerError(
         isMarathi
-          ? 'या फोटोमधून QR कोड वाचता आला नाही. कृपया स्पष्ट फोटो निवडा.'
-          : 'Failed to read QR from this image. Please select a clearer photo.'
+          ? 'या फोटोमधून QR कोड वाचता आला नाही. कृपया स्पष्ट व सरळ फोटो निवडा.'
+          : 'Could not detect QR code in this image. Please select a clearer, well-lit photo.'
       );
     } finally {
       setIsProcessingFile(false);
@@ -186,6 +293,21 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
       onSuccess(parsedData);
       onClose();
     }
+  };
+
+  // Manual fallback if QR was scanned but couldn't auto-resolve name
+  const handleApplyManualName = () => {
+    if (!manualNameInput.trim()) return;
+    const fallbackData: AadhaarParsedData = {
+      raw: rawScannedText || manualNameInput,
+      format: 'text',
+      name: manualNameInput.trim(),
+      aadhaarNumber: 'XXXX-XXXX-XXXX',
+      address: '',
+    };
+    stopCamera();
+    onSuccess(fallbackData);
+    onClose();
   };
 
   return (
@@ -205,7 +327,7 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
       }
       description={
         isMarathi
-          ? 'पाहुण्यांचा आधार कार्ड QR कोड स्कॅन करून नाव, पत्ता आणि तपशील झटपट मिळवा'
+          ? 'आधार कार्डवरील QR कोड स्कॅन करून नाव, पत्ता आणि तपशील झटपट मिळवा'
           : 'Scan guest Aadhaar QR code to automatically fetch name, address and identity details'
       }
       size="lg"
@@ -258,6 +380,24 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
         {/* Tab 1: Webcam Scanner */}
         {!parsedData && activeTab === 'camera' && (
           <div className="flex flex-col items-center">
+            {/* Camera Selector Dropdown if multiple cameras exist */}
+            {cameraDevices.length > 1 && (
+              <div className="w-full max-w-sm mb-2 flex items-center gap-2">
+                <SwitchCamera className="w-4 h-4 text-emerald-600 shrink-0" />
+                <select
+                  value={selectedCameraId}
+                  onChange={(e) => handleCameraChange(e.target.value)}
+                  className="w-full text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium text-slate-800 focus:outline-none"
+                >
+                  {cameraDevices.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="relative w-full max-w-sm aspect-square bg-slate-950 rounded-2xl overflow-hidden border-2 border-emerald-500 shadow-inner flex items-center justify-center">
               <div id={readerElementId} className="w-full h-full" />
               {!isCameraActive && (
@@ -266,6 +406,9 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
                   <p className="text-xs font-medium">
                     {isMarathi ? 'कॅमेरा सुरू होत आहे...' : 'Starting camera feed...'}
                   </p>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    {isMarathi ? 'कृपया ब्राउझरमध्ये कॅमेरा परवानगी मंजूर करा' : 'Please allow camera access if prompted'}
+                  </p>
                 </div>
               )}
             </div>
@@ -273,7 +416,7 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
             <p className="text-xs text-slate-500 mt-2 text-center font-medium">
               {isMarathi
                 ? 'आधार कार्डवरील QR कोड कॅमेऱ्यासमोर सरळ धरा. स्कॅन होताच हिरवा दिवा लागेल.'
-                : 'Hold Aadhaar card QR code steady in front of the camera.'}
+                : 'Hold Aadhaar QR code steady and well-lit in front of the camera.'}
             </p>
           </div>
         )}
@@ -289,11 +432,11 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
               autoFocus
               value={usbInputText}
               onChange={(e) => setUsbInputText(e.target.value)}
-              placeholder={isMarathi ? 'स्कॅनर गनने येथे स्कॅन करा...' : 'Scan with USB barcode gun here...'}
+              placeholder={isMarathi ? 'स्कॅनर गनने येथे स्कॅन करा किंवा कोड पेस्ट करा...' : 'Scan with USB gun or paste scanned text here...'}
               className="font-mono text-xs"
             />
-            <Button type="submit" variant="primary" size="sm" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
-              {isMarathi ? 'डेटा तपासा' : 'Decode Scanned Data'}
+            <Button type="submit" variant="primary" size="sm" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold min-h-[38px]">
+              {isMarathi ? 'डेटा तपासा (Decode)' : 'Decode Scanned Data'}
             </Button>
           </form>
         )}
@@ -327,9 +470,38 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
 
         {/* Error Alert */}
         {scannerError && (
-          <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs font-medium">
-            <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
-            <span>{scannerError}</span>
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs font-medium">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+              <span>{scannerError}</span>
+            </div>
+
+            {/* Quick manual fallback if text was captured */}
+            {rawScannedText && (
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                <p className="text-xs font-bold text-slate-700">
+                  {isMarathi ? 'किंवा पाहुण्याचे नाव स्वतः टाईप करा:' : 'Or enter guest name manually:'}
+                </p>
+                <div className="flex gap-2">
+                  <Input
+                    value={manualNameInput}
+                    onChange={(e) => setManualNameInput(e.target.value)}
+                    placeholder="Guest Full Name"
+                    className="text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={handleApplyManualName}
+                    disabled={!manualNameInput.trim()}
+                    className="bg-emerald-600 text-white font-bold shrink-0"
+                  >
+                    {isMarathi ? 'वापरा' : 'Apply'}
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -347,6 +519,7 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
                 size="sm"
                 onClick={() => {
                   setParsedData(null);
+                  setRawScannedText(null);
                   if (activeTab === 'camera') startCamera();
                 }}
                 className="text-[11px] h-7 px-2 text-slate-600"
@@ -392,6 +565,17 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
                   <div>
                     <p className="text-[11px] text-slate-500 font-semibold">{isMarathi ? 'पत्ता' : 'Full Address'}</p>
                     <p className="font-medium text-slate-800 leading-snug">{parsedData.address}</p>
+                  </div>
+                </div>
+              )}
+
+              {parsedData.photoBase64 && (
+                <div className="sm:col-span-2 flex items-center gap-3 p-2 bg-white rounded-xl border border-emerald-200">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={parsedData.photoBase64} alt="Aadhaar Photo" className="w-12 h-14 object-cover rounded-lg border border-slate-200" />
+                  <div>
+                    <p className="text-[11px] font-bold text-emerald-900">{isMarathi ? 'आधार अधिकृत फोटो प्राप्त झाला' : 'Official Aadhaar Photo Extracted'}</p>
+                    <p className="text-[10px] text-slate-500">{isMarathi ? 'पाहुण्याच्या प्रोफाईलमध्ये आपोआप जोडला जाईल' : 'Will be attached to guest profile'}</p>
                   </div>
                 </div>
               )}

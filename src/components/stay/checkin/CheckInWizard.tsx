@@ -87,6 +87,7 @@ export const CheckInWizard: React.FC<CheckInWizardProps> = ({
     if (data.address) setGuestAddress(data.address);
     if (data.gender) setGuestGender(data.gender);
     if (data.dob || data.yob) setGuestDob(data.dob || data.yob || '');
+    if (data.photoBase64) setGuestIdPhotoUrl(data.photoBase64);
     setIsGuestVerified(true);
     setVerificationMethod('aadhaar_qr');
     setErrors([]);
