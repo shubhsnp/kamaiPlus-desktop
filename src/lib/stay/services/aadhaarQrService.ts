@@ -51,67 +51,65 @@ export function maskAadhaar(rawDigits: string): string {
 /**
  * Convert BigInt decimal string to Uint8Array bytes
  */
-function bigIntStringToBytes(bigIntStr: string): Uint8Array {
-  let hex = BigInt(bigIntStr).toString(16);
-  if (hex.length % 2 !== 0) hex = '0' + hex;
-  const len = hex.length / 2;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+function bigIntStringToBytes(bigIntStr: string): Uint8Array | null {
+  try {
+    const clean = bigIntStr.trim();
+    if (!/^\d+$/.test(clean)) return null;
+
+    let hex = BigInt(clean).toString(16);
+    if (hex.length % 2 !== 0) hex = '0' + hex;
+    const len = hex.length / 2;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+    }
+    return bytes;
+  } catch {
+    return null;
   }
-  return bytes;
 }
 
 /**
- * Decompress deflate compressed bytes using native DecompressionStream
+ * Decompress deflate/gzip/raw compressed bytes using pako
  */
-async function decompressDeflateBytes(bytes: Uint8Array): Promise<Uint8Array | null> {
-  // Try 'deflate' (standard zlib header)
+function decompressDeflateBytes(bytes: Uint8Array): Uint8Array | null {
   try {
-    const ds = new DecompressionStream('deflate');
-    const writer = ds.writable.getWriter();
-    writer.write(bytes as any);
-    writer.close();
-    const reader = ds.readable.getReader();
-    const chunks: Uint8Array[] = [];
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) chunks.push(value);
-    }
-    const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
-    const combined = new Uint8Array(totalLen);
-    let offset = 0;
-    for (const c of chunks) {
-      combined.set(c, offset);
-      offset += c.length;
-    }
-    return combined;
-  } catch {
-    // Try 'deflate-raw' (no zlib wrapper header)
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const pako = require('pako');
+
+    // 1. Try standard inflate (auto-detects zlib and gzip headers)
     try {
-      const ds = new DecompressionStream('deflate-raw');
-      const writer = ds.writable.getWriter();
-      writer.write(bytes as any);
-      writer.close();
-      const reader = ds.readable.getReader();
-      const chunks: Uint8Array[] = [];
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) chunks.push(value);
-      }
-      const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
-      const combined = new Uint8Array(totalLen);
-      let offset = 0;
-      for (const c of chunks) {
-        combined.set(c, offset);
-        offset += c.length;
-      }
-      return combined;
+      const decompressed = pako.inflate(bytes);
+      if (decompressed && decompressed.length > 0) return decompressed;
     } catch {
-      return null;
+      // ignore & try raw
     }
+
+    // 2. Try raw inflate (no zlib/gzip headers)
+    try {
+      const decompressed = pako.inflateRaw(bytes);
+      if (decompressed && decompressed.length > 0) return decompressed;
+    } catch {
+      // ignore
+    }
+
+    // 3. Try with small byte offsets (1 to 4 bytes header prefix)
+    for (let offset = 1; offset <= 4; offset++) {
+      if (bytes.length > offset) {
+        try {
+          const decompressed = pako.inflate(bytes.subarray(offset));
+          if (decompressed && decompressed.length > 0) return decompressed;
+        } catch {}
+        try {
+          const decompressed = pako.inflateRaw(bytes.subarray(offset));
+          if (decompressed && decompressed.length > 0) return decompressed;
+        } catch {}
+      }
+    }
+
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -162,16 +160,18 @@ function extractSecureQrFields(decompressed: Uint8Array): { fields: string[]; ph
  * Parse modern UIDAI Secure QR Code (BigInt decimal or byte stream)
  */
 async function parseSecureAadhaarQr(rawInput: string): Promise<AadhaarParsedData | null> {
-  const clean = rawInput.trim();
-
-  // Secure QR codes consist of a continuous numeric string (typically 300 to 5000 digits)
-  if (!/^\d{200,}$/.test(clean)) {
-    return null;
-  }
-
   try {
+    const clean = rawInput.trim();
+
+    // Secure QR codes consist of a continuous numeric string (typically 300 to 5000 digits)
+    if (!/^\d{200,}$/.test(clean)) {
+      return null;
+    }
+
     const bytes = bigIntStringToBytes(clean);
-    const decompressed = await decompressDeflateBytes(bytes);
+    if (!bytes || bytes.length === 0) return null;
+
+    const decompressed = decompressDeflateBytes(bytes);
     if (!decompressed || decompressed.length === 0) return null;
 
     const { fields, photoBytes } = extractSecureQrFields(decompressed);
@@ -421,28 +421,33 @@ function parseTextAadhaar(rawText: string): AadhaarParsedData | null {
 }
 
 /**
- * Master parser: tries all Aadhaar QR formats (Secure QR, XML, JSON, Text)
+ * Master parser: tries all Aadhaar QR formats (XML, Secure QR, JSON, Text) safely
  */
 export async function parseAadhaarQrData(rawInput: string): Promise<AadhaarParsedData | null> {
-  if (!rawInput || typeof rawInput !== 'string') return null;
+  try {
+    if (!rawInput || typeof rawInput !== 'string') return null;
 
-  const trimmed = rawInput.trim();
+    const trimmed = rawInput.trim();
 
-  // 1. Try UIDAI Modern Secure QR Code (BigInt Decimal string)
-  const secureResult = await parseSecureAadhaarQr(trimmed);
-  if (secureResult) return secureResult;
+    // 1. Try standard XML Aadhaar QR format (fastest & common for printouts/mAadhaar)
+    const xmlResult = parseXmlAadhaar(trimmed);
+    if (xmlResult) return xmlResult;
 
-  // 2. Try standard XML Aadhaar QR format
-  const xmlResult = parseXmlAadhaar(trimmed);
-  if (xmlResult) return xmlResult;
+    // 2. Try JSON format
+    const jsonResult = parseJsonAadhaar(trimmed);
+    if (jsonResult) return jsonResult;
 
-  // 3. Try JSON format
-  const jsonResult = parseJsonAadhaar(trimmed);
-  if (jsonResult) return jsonResult;
+    // 3. Try UIDAI Modern Secure QR Code (BigInt Decimal string with pako decompress)
+    const secureResult = await parseSecureAadhaarQr(trimmed);
+    if (secureResult) return secureResult;
 
-  // 4. Try plain text format
-  const textResult = parseTextAadhaar(trimmed);
-  if (textResult) return textResult;
+    // 4. Try plain text format
+    const textResult = parseTextAadhaar(trimmed);
+    if (textResult) return textResult;
 
-  return null;
+    return null;
+  } catch (err) {
+    console.warn('parseAadhaarQrData error safely caught:', err);
+    return null;
+  }
 }
