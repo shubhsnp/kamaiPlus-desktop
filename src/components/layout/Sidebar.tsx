@@ -138,7 +138,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         title: tr('Growth & Google'),
         dotColor: 'bg-sky-500',
         items: [
-          { href: '/google-profile', label: tr('Google Profile'), icon: MapPin, iconBg: 'bg-sky-100 text-sky-800', activeIcon: 'text-sky-300' },
+          { href: '/google-profile', label: tr('Google Business Profile'), icon: MapPin, iconBg: 'bg-sky-100 text-sky-800', activeIcon: 'text-sky-300' },
         ],
       },
       {

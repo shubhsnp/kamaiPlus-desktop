@@ -176,12 +176,16 @@ export const GoogleProfileModule: React.FC = () => {
       {/* 2. Simple Profile Strength Checklist (Self-Guided, Zero Training) */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-3 print:hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <TrendingUp className="w-4 h-4 text-emerald-600" />
             <span className="text-xs sm:text-sm font-black text-slate-900">
               {isMarathi
                 ? `तुमची गुगल तयारी: ${checklist.score}% पूर्ण`
                 : `Your Google Growth Score: ${checklist.score}% Ready`}
+            </span>
+            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+              ⭐ {isMarathi ? 'पाठवलेले रिव्ह्यू आमंत्रणे:' : 'Review Invites Sent:'}{' '}
+              {profile.review_invites_sent || 0} / {profile.monthly_review_goal || 30}
             </span>
           </div>
           <span className="text-xs font-semibold text-slate-500">
@@ -260,6 +264,7 @@ export const GoogleProfileModule: React.FC = () => {
             profile={profile}
             isMarathi={isMarathi}
             onGoToSetupLink={() => setActiveTab('info')}
+            onInviteSent={loadData}
           />
         )}
 

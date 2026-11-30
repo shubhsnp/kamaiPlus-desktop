@@ -6,9 +6,15 @@ import { Button } from '@/components/ui/Button';
 import { generateFinalBillSummary } from '@/lib/stay/services/financialService';
 import { db } from '@/lib/db';
 import type { FinalBillSummary, StayPayment } from '@/lib/stay/types';
-import { Printer, ArrowLeft, CheckCircle2, MessageSquare } from 'lucide-react';
+import { Printer, ArrowLeft, CheckCircle2, MessageSquare, Star } from 'lucide-react';
 import { getStoredUser } from '@/lib/auth';
 import { WhatsAppShareDialog, type WhatsAppShareData } from '../payments/WhatsAppShareDialog';
+import { openWhatsApp } from '@/lib/whatsapp/openWhatsApp';
+import {
+  getOrCreateGoogleProfile,
+  buildReviewInviteText,
+  incrementReviewInvitesSent,
+} from '@/lib/google-profile/googleProfileService';
 
 interface FinalReceiptProps {
   folioId: string;
@@ -76,6 +82,20 @@ export const FinalReceipt: React.FC<FinalReceiptProps> = ({
 
   const handlePrint = () => {
     window.print();
+  };
+
+  const handleAskGoogleReview = async () => {
+    try {
+      const biz = await db.businesses.get(businessId);
+      const prof = await getOrCreateGoogleProfile(biz);
+      const text = buildReviewInviteText(prof, summary?.guest_name || '', isMarathi);
+      const res = await openWhatsApp(guestPhone || null, text);
+      if (res.ok) {
+        await incrementReviewInvitesSent(businessId).catch(() => {});
+      }
+    } catch (err) {
+      console.error('Failed to send review invite:', err);
+    }
   };
 
   if (isLoading) {
@@ -149,7 +169,17 @@ export const FinalReceipt: React.FC<FinalReceiptProps> = ({
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleAskGoogleReview}
+            className="flex items-center gap-1.5 text-amber-800 hover:text-amber-950 bg-amber-50 hover:bg-amber-100 border-amber-300 font-bold"
+          >
+            <Star className="w-4 h-4 text-amber-500 fill-amber-400" />
+            <span>{isMarathi ? '५-स्टार रिव्ह्यू मागवा' : 'Ask 5★ Review'}</span>
+          </Button>
+
           <Button
             variant="outline"
             size="sm"

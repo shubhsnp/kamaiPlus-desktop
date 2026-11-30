@@ -261,3 +261,78 @@ export function buildSmartReviewReply(
     ? `नमस्कार ${guest}, तुमच्या अनुभवाबद्दल आम्हाला खेद आहे. आम्ही आमची सेवा नक्की सुधारू. कृपया आम्हाला एक संधी द्या आणि थेट संपर्क साधा. — ${businessName}`
     : `Hello ${guest}, thank you for sharing your honest feedback. We sincerely apologize that your experience at ${businessName} did not meet expectations. Please reach out to us directly so we can make it right.`;
 }
+
+export const GOOGLE_BUSINESS_MANAGER_URL = 'https://business.google.com/locations';
+export const GOOGLE_BUSINESS_CREATE_URL = 'https://business.google.com/create';
+export const GOOGLE_PLACE_ID_FINDER_URL = 'https://developers.google.com/maps/documentation/places/web-service/place-id';
+
+/**
+ * Extract a Google Place ID (ChIJ...) from raw text/URL and build the exact 1-tap 5-star review popup URL.
+ */
+export function buildWriteReviewUrlFromPlaceId(input: string): { placeId?: string; reviewUrl?: string } {
+  const clean = (input || '').trim();
+  if (!clean) return {};
+
+  // Match Place ID like ChIJ... (usually 20-40 chars alphanumeric + _ -)
+  const match = clean.match(/(ChIJ[a-zA-Z0-9_-]{15,})/);
+  if (match) {
+    const placeId = match[1];
+    return {
+      placeId,
+      reviewUrl: `https://search.google.com/local/writereview?placeid=${placeId}`,
+    };
+  }
+  return {};
+}
+
+/**
+ * Free Local SEO Optimizer: generates a keyword-rich Google Business description from shop details & highlights.
+ */
+export function generateLocalSeoDescription(
+  profile: GoogleBusinessProfile,
+  isMarathi: boolean
+): string {
+  const name = profile.business_name || 'Our Business';
+  const category = profile.category || 'Local Business';
+  const city = profile.city || profile.address || '';
+  const locPhrase = city ? (isMarathi ? `${city} मध्ये` : `in ${city}`) : '';
+
+  const highlightLabels = BUSINESS_HIGHLIGHTS_OPTIONS
+    .filter((opt) => profile.highlights.includes(opt.id))
+    .map((opt) => (isMarathi ? opt.labelMr : opt.label));
+
+  const highlightsSentence =
+    highlightLabels.length > 0
+      ? isMarathi
+        ? `आमच्या प्रमुख सुविधा: ${highlightLabels.join(', ')}.`
+        : `Key highlights: ${highlightLabels.join(', ')}.`
+      : '';
+
+  const phonePart = profile.phone
+    ? isMarathi
+      ? `अधिक माहिती व बुकिंगसाठी कॉल करा: ${profile.phone}.`
+      : `Call ${profile.phone} for inquiries and quick service.`
+    : '';
+
+  if (isMarathi) {
+    return `${name} हे ${locPhrase} मधील एक विश्वासार्ह ${category} आहे. आम्ही ग्राहकांना उत्कृष्ट दर्जा, स्वच्छता आणि योग्य दरात सेवा देतो. ${highlightsSentence} ${phonePart}`.trim();
+  }
+
+  return `${name} is a trusted ${category} ${locPhrase}, known for quality service, clean environment, and fair pricing. ${highlightsSentence} ${phonePart}`.trim();
+}
+
+/**
+ * Track review invites sent locally so the business owner sees real monthly growth.
+ */
+export async function incrementReviewInvitesSent(businessId: string): Promise<number> {
+  const existing = await db.google_profiles.where('business_id').equals(businessId).first();
+  if (!existing) return 0;
+  const nextCount = (existing.review_invites_sent || 0) + 1;
+  await db.google_profiles.put({
+    ...existing,
+    review_invites_sent: nextCount,
+    updated_at: new Date().toISOString(),
+  });
+  return nextCount;
+}
+

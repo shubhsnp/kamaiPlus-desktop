@@ -8,6 +8,11 @@ import type { DayOfWeek, GoogleBusinessProfile } from '@/lib/google-profile/type
 import {
   BUSINESS_HIGHLIGHTS_OPTIONS,
   buildGoogleSearchLookupUrl,
+  buildWriteReviewUrlFromPlaceId,
+  generateLocalSeoDescription,
+  GOOGLE_BUSINESS_CREATE_URL,
+  GOOGLE_BUSINESS_MANAGER_URL,
+  GOOGLE_PLACE_ID_FINDER_URL,
 } from '@/lib/google-profile/googleProfileService';
 import {
   Store,
@@ -148,9 +153,24 @@ export const BusinessInfoTab: React.FC<BusinessInfoTabProps> = ({
           />
 
           <div>
-            <label className="text-xs font-bold text-slate-800 block mb-1">
-              {isMarathi ? 'व्यवसायाबद्दल थोडक्यात माहिती' : 'Short Business Description'}
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-bold text-slate-800">
+                {isMarathi ? 'व्यवसायाबद्दल थोडक्यात माहिती' : 'Short Business Description'}
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm({
+                    ...form,
+                    description: generateLocalSeoDescription(form, isMarathi),
+                  })
+                }
+                className="text-[11px] font-bold text-violet-700 bg-violet-50 hover:bg-violet-100 px-2.5 py-0.5 rounded-lg border border-violet-200 flex items-center gap-1 cursor-pointer"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>{isMarathi ? 'ऑटो-लिहा (SEO)' : 'Auto-Write SEO Description'}</span>
+              </button>
+            </div>
             <textarea
               rows={3}
               value={form.description}
@@ -166,30 +186,66 @@ export const BusinessInfoTab: React.FC<BusinessInfoTabProps> = ({
 
           {/* Google Maps & Review Links */}
           <div className="p-3.5 bg-sky-50/70 border border-sky-200 rounded-xl space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <span className="text-xs font-black text-sky-950">
                 {isMarathi ? 'तुमच्या Google लिंक्स (पेस्ट करा)' : 'Your Google Profile Links'}
               </span>
-              <button
-                type="button"
-                onClick={() => setShowLinkGuide(!showLinkGuide)}
-                className="text-[11px] font-bold text-sky-700 hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <HelpCircle className="w-3.5 h-3.5" />
-                <span>{isMarathi ? 'लिंक कशी मिळवायची?' : 'How to get link?'}</span>
-              </button>
+              <div className="flex items-center gap-3">
+                <a
+                  href={GOOGLE_BUSINESS_CREATE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11px] font-bold text-emerald-700 hover:underline flex items-center gap-1"
+                >
+                  <span>{isMarathi ? '+ नवीन प्रोफाईल बनवा' : '+ Create on Google'}</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setShowLinkGuide(!showLinkGuide)}
+                  className="text-[11px] font-bold text-sky-700 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                  <span>{isMarathi ? 'लिंक कशी मिळवायची?' : 'How to get link?'}</span>
+                </button>
+              </div>
             </div>
 
             {showLinkGuide && (
-              <div className="p-3 bg-white rounded-xl border border-sky-200 text-[11px] text-slate-700 space-y-1">
+              <div className="p-3 bg-white rounded-xl border border-sky-200 text-[11px] text-slate-700 space-y-1.5">
                 <p className="font-bold text-slate-900">
-                  {isMarathi ? '१० सेकंदात लिंक मिळवा:' : 'Get your link in 10 seconds:'}
+                  {isMarathi ? '१० सेकंदात थेट ५-स्टार लिंक मिळवा:' : 'Get your direct 5-star review link in 10 seconds:'}
                 </p>
-                <p>1. {isMarathi ? 'Google Maps वर तुमचे दुकान/हॉटेल शोधा.' : 'Search your shop/hotel on Google Maps.'}</p>
-                <p>2. {isMarathi ? '"Share" (शेअर) बटनावर क्लिक करा आणि Link कॉपी करा.' : 'Tap "Share" and copy the link.'}</p>
-                <p>3. {isMarathi ? 'ती लिंक खालील बॉक्समध्ये पेस्ट करा!' : 'Paste that link into the boxes below!'}</p>
+                <p>1. {isMarathi ? 'Google Maps वर तुमचे दुकान/हॉटेल शोधा किंवा' : 'Search your shop/hotel on Google Maps, or'}{' '}
+                  <a href={GOOGLE_PLACE_ID_FINDER_URL} target="_blank" rel="noopener noreferrer" className="text-sky-700 font-bold underline">
+                    Place ID Finder
+                  </a>{' '}
+                  {isMarathi ? 'वर नाव शोधा.' : 'to copy your Place ID (starts with ChIJ...).'}
+                </p>
+                <p>2. {isMarathi ? 'Place ID खालील बॉक्समध्ये टाका — KamaiPlus आपोआप ५-स्टार लिंक तयार करेल!' : 'Paste your Place ID below — KamaiPlus auto-builds your 1-tap 5-star review link!'}</p>
+                <p>3. {isMarathi ? 'किंवा' : 'Or manage your listing directly in'}{' '}
+                  <a href={GOOGLE_BUSINESS_MANAGER_URL} target="_blank" rel="noopener noreferrer" className="text-sky-700 font-bold underline">
+                    Google Business Manager
+                  </a>.
+                </p>
               </div>
             )}
+
+            <Input
+              label={isMarathi ? 'Google Place ID (पर्यायी — आपोआप रिव्ह्यू लिंक बनवण्यासाठी)' : 'Google Place ID (Optional — Auto-builds 1-tap Review Link)'}
+              value={form.place_id || ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                const extracted = buildWriteReviewUrlFromPlaceId(val);
+                setForm({
+                  ...form,
+                  place_id: val,
+                  ...(extracted.reviewUrl ? { google_review_url: extracted.reviewUrl } : {}),
+                });
+              }}
+              placeholder="e.g. ChIJ... (paste Place ID to auto-fill review link)"
+              className="text-xs font-mono bg-white rounded-xl"
+            />
 
             <Input
               label={isMarathi ? 'Google Maps लिंक' : 'Google Maps Link'}

@@ -11,6 +11,7 @@ import type { GoogleBusinessProfile } from '@/lib/google-profile/types';
 import {
   buildGoogleSearchLookupUrl,
   buildReviewInviteText,
+  incrementReviewInvitesSent,
 } from '@/lib/google-profile/googleProfileService';
 import {
   Star,
@@ -35,12 +36,14 @@ interface ReviewBoosterTabProps {
   profile: GoogleBusinessProfile;
   isMarathi: boolean;
   onGoToSetupLink: () => void;
+  onInviteSent?: () => void;
 }
 
 export const ReviewBoosterTab: React.FC<ReviewBoosterTabProps> = ({
   profile,
   isMarathi,
   onGoToSetupLink,
+  onInviteSent,
 }) => {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [contacts, setContacts] = useState<CustomerContact[]>([]);
@@ -131,6 +134,8 @@ export const ReviewBoosterTab: React.FC<ReviewBoosterTabProps> = ({
     const text = buildReviewInviteText(profile, name, isMarathi);
     const res = await openWhatsApp(phone, text);
     if (res.ok) {
+      await incrementReviewInvitesSent(profile.business_id).catch(() => {});
+      onInviteSent?.();
       if (contactId) setSentIds((prev) => ({ ...prev, [contactId]: true }));
       setStatusMessage(
         isMarathi

@@ -21,6 +21,9 @@ export interface GoogleBusinessProfile {
   description: string;
   google_maps_url: string;
   google_review_url: string;
+  place_id?: string;
+  review_invites_sent?: number;
+  monthly_review_goal?: number;
   highlights: string[];
   hours: WeeklyHours;
   review_message_template: string;
