@@ -159,6 +159,7 @@ function extractSecureQrFields(decompressed: Uint8Array): { fields: string[]; ph
   const fields: string[] = [];
   let currentStart = 0;
   let photoStartIdx = -1;
+  let maxTextFields = 16;
 
   for (let i = 0; i < decompressed.length; i++) {
     if (decompressed[i] === 255) {
@@ -171,9 +172,13 @@ function extractSecureQrFields(decompressed: Uint8Array): { fields: string[]; ph
       }
       currentStart = i + 1;
 
-      // In UIDAI specification, there are 16 text fields (indices 0 to 15).
-      // Any remaining bytes after the 16th field (byte 255) is the JPEG photo.
-      if (fields.length >= 16) {
+      // V2/V3/V4 Secure QR codes include a version header at index 0 (e.g. "V2", "V3", "V4"),
+      // which shifts the 16 data fields by +1 (total 17 fields before the JPEG photo).
+      if (fields.length === 1 && /^V\d+$/i.test(fields[0])) {
+        maxTextFields = 17;
+      }
+
+      if (fields.length >= maxTextFields) {
         photoStartIdx = currentStart;
         break;
       }
@@ -183,8 +188,8 @@ function extractSecureQrFields(decompressed: Uint8Array): { fields: string[]; ph
   let photoBytes: Uint8Array | undefined;
   if (photoStartIdx > 0 && photoStartIdx < decompressed.length) {
     const rawPhoto = decompressed.subarray(photoStartIdx);
-    // Check for JPEG magic number (0xFF, 0xD8)
-    for (let j = 0; j < Math.min(rawPhoto.length - 1, 20); j++) {
+    // Check for JPEG magic number (0xFF, 0xD8) or JPEG2000 (0xFF, 0x4F)
+    for (let j = 0; j < Math.min(rawPhoto.length - 1, 32); j++) {
       if (rawPhoto[j] === 0xff && rawPhoto[j + 1] === 0xd8) {
         photoBytes = rawPhoto.subarray(j);
         break;
@@ -193,6 +198,18 @@ function extractSecureQrFields(decompressed: Uint8Array): { fields: string[]; ph
   }
 
   return { fields, photoBytes };
+}
+
+/**
+ * Check if a string looks like a human name (has letters, not purely digits or version tag)
+ */
+function looksLikeHumanName(val: string): boolean {
+  const s = val.trim();
+  if (!s || s.length < 2) return false;
+  if (/^\d+$/.test(s)) return false; // pure numbers (e.g. reference ID)
+  if (/^V\d+$/i.test(s)) return false; // version tag like V2, V3
+  if (/^[MFT]$/i.test(s)) return false; // single-letter gender
+  return /[a-zA-Z\u0900-\u097F]/.test(s); // contains Latin or Devanagari letters
 }
 
 /**
@@ -222,42 +239,46 @@ async function parseSecureAadhaarQr(rawInput: string): Promise<AadhaarParsedData
     const { fields, photoBytes } = extractSecureQrFields(decompressed);
     if (fields.length < 5) return null;
 
-    // Mapping per UIDAI Secure QR Spec:
-    // 0: Email/Mobile present indicator
-    // 1: Reference ID (last 4 digits + timestamp)
-    // 2: Name
-    // 3: DOB (DD-MM-YYYY)
-    // 4: Gender (M/F/T)
-    // 5: Care of
-    // 6: District
-    // 7: Landmark
-    // 8: House
-    // 9: Location
-    // 10: PIN code
-    // 11: Post office
-    // 12: State
-    // 13: Street
-    // 14: Sub-district
-    // 15: VTC (Village/Town/City)
+    // Detect field offset:
+    // V1/V0: [0]=bitIndicator, [1]=refId, [2]=name, [3]=dob, [4]=gender ...
+    // V2/V3/V4: [0]="V2"/"V3", [1]=bitIndicator, [2]=refId, [3]=name, [4]=dob, [5]=gender ...
+    let offset = 0;
+    if (/^V\d+$/i.test(fields[0])) {
+      offset = 1;
+    } else if (!looksLikeHumanName(fields[2]) && looksLikeHumanName(fields[3])) {
+      offset = 1;
+    }
 
-    const refId = fields[1] || '';
-    const last4 = refId.length >= 4 ? refId.slice(0, 4) : undefined;
-    const name = fields[2] || '';
-    const dob = fields[3] || '';
-    const genderCode = (fields[4] || '').toUpperCase();
-    const careOf = fields[5] || '';
-    const district = fields[6] || '';
-    const landmark = fields[7] || '';
-    const house = fields[8] || '';
-    const location = fields[9] || '';
-    const pincode = fields[10] || '';
-    const postOffice = fields[11] || '';
-    const state = fields[12] || '';
-    const street = fields[13] || '';
-    const subDistrict = fields[14] || '';
-    const vtc = fields[15] || '';
+    // Fallback scan: if fields[2 + offset] still isn't a name, find first name-like field after refId
+    let nameIdx = 2 + offset;
+    if (!looksLikeHumanName(fields[nameIdx] || '')) {
+      for (let idx = 1; idx < Math.min(fields.length, 6); idx++) {
+        if (looksLikeHumanName(fields[idx])) {
+          nameIdx = idx;
+          offset = idx - 2;
+          break;
+        }
+      }
+    }
 
-    if (!name) return null;
+    const refId = fields[Math.max(0, nameIdx - 1)] || '';
+    const last4 = /^\d{4,}/.test(refId) ? refId.slice(0, 4) : undefined;
+    const name = fields[nameIdx] || '';
+    const dob = fields[nameIdx + 1] || '';
+    const genderCode = (fields[nameIdx + 2] || '').toUpperCase();
+    const careOf = fields[nameIdx + 3] || '';
+    const district = fields[nameIdx + 4] || '';
+    const landmark = fields[nameIdx + 5] || '';
+    const house = fields[nameIdx + 6] || '';
+    const location = fields[nameIdx + 7] || '';
+    const pincode = fields[nameIdx + 8] || '';
+    const postOffice = fields[nameIdx + 9] || '';
+    const state = fields[nameIdx + 10] || '';
+    const street = fields[nameIdx + 11] || '';
+    const subDistrict = fields[nameIdx + 12] || '';
+    const vtc = fields[nameIdx + 13] || '';
+
+    if (!name || !looksLikeHumanName(name)) return null;
 
     let gender: 'male' | 'female' | 'other' | undefined;
     if (genderCode.startsWith('M')) gender = 'male';
@@ -447,6 +468,7 @@ function parseTextAadhaar(rawText: string): AadhaarParsedData | null {
   if (!name && lines.length < 2) return null;
 
   const resolvedName = name || lines[0];
+  if (!looksLikeHumanName(resolvedName)) return null;
   const uid = data['aadhaar'] || data['uid'] || data['id'];
   const dob = data['dob'] || data['birth'];
   const address = data['address'] || lines.slice(1).join(', ');

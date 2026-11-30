@@ -121,6 +121,7 @@ export const NewBookingDialog: React.FC<NewBookingDialogProps> = ({
   const [specialRequests, setSpecialRequests] = useState<string>('');
 
   // UI state & validation
+  const [showTimeAdjust, setShowTimeAdjust] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoadingRooms, setIsLoadingRooms] = useState(false);
@@ -525,145 +526,15 @@ export const NewBookingDialog: React.FC<NewBookingDialogProps> = ({
           </div>
         )}
 
-        {/* SECTION 1: Stay Dates & Times */}
-        <div className="p-3.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 rounded-xl space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-            <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-violet-600" />
-              <span>{isMarathi ? 'मुक्कामाचा कालावधी (Stay Dates & Duration)' : 'Stay Dates & Duration'}</span>
-            </span>
-            <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-800 font-mono">
-              {nights} {isMarathi ? 'रात्र(ी)' : 'Night(s)'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {/* Check-in Date & Time */}
-            <div className="space-y-2">
-              <StayDatePicker
-                label={isMarathi ? 'चेक-इन तारीख' : 'Check-in Date'}
-                value={checkInDate}
-                onChange={setCheckInDate}
-                minDate={todayStr}
-                required
-                error={fieldErrors.checkInDate}
-              />
-              <StayTimePicker
-                label={isMarathi ? 'चेक-इन वेळ' : 'Check-in Time'}
-                value={checkInTime}
-                onChange={setCheckInTime}
-                defaultType="checkin"
-              />
-            </div>
-
-            {/* Check-out Date & Time */}
-            <div className="space-y-2">
-              <StayDatePicker
-                label={isMarathi ? 'चेक-आउट तारीख' : 'Check-out Date'}
-                value={checkOutDate}
-                onChange={setCheckOutDate}
-                minDate={checkInDate || todayStr}
-                required
-                error={fieldErrors.checkOutDate}
-              />
-              <StayTimePicker
-                label={isMarathi ? 'चेक-आउट वेळ' : 'Check-out Time'}
-                value={checkOutTime}
-                onChange={setCheckOutTime}
-                defaultType="checkout"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION 2: Room Category & Room Allocation */}
-        <div className="p-3.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 rounded-xl space-y-3">
-          <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-            <BedDouble className="w-3.5 h-3.5 text-violet-600" />
-            <span>{isMarathi ? 'खोली प्रकार आणि खोली क्रमांक' : 'Room Category & Number'}</span>
-          </span>
-
-          <RoomCategorySelector
-            businessId={businessId}
-            roomTypes={roomTypes}
-            selectedRoomTypeId={selectedRoomTypeId}
-            onChange={handleCategoryChange}
-            onRefreshRoomTypes={loadRoomsData}
-            label={isMarathi ? 'खोलीचा प्रकार' : 'Room Category'}
-            required
-            error={fieldErrors.category}
-          />
-
-          {/* Room Allocation Dropdown */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            <div>
-              <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1">
-                {isMarathi ? 'विशिष्ट खोली वाटप करा' : 'Assign Specific Room'}{' '}
-                {mode === 'walkin' && <span className="text-rose-500">*</span>}
-              </label>
-              <select
-                className={`w-full bg-white dark:bg-slate-900 border text-slate-900 dark:text-slate-100 rounded-lg px-3 py-2 text-xs font-semibold focus:outline-none focus:border-violet-600 min-h-[38px] cursor-pointer ${
-                  fieldErrors.room ? 'border-rose-400 bg-rose-50/20' : 'border-slate-300'
-                }`}
-                value={selectedRoomId}
-                onChange={(e) => {
-                  setSelectedRoomId(e.target.value);
-                  if (fieldErrors.room) {
-                    setFieldErrors((prev) => {
-                      const next = { ...prev };
-                      delete next.room;
-                      return next;
-                    });
-                  }
-                }}
-              >
-                <option value="">
-                  {mode === 'walkin'
-                    ? isMarathi
-                      ? '-- खोली निवडा (खोली देणे आवश्यक आहे) --'
-                      : '-- Choose an available room --'
-                    : isMarathi
-                    ? '-- चेक-इनच्या वेळी खोली द्या (Unassigned) --'
-                    : '-- Assign room at check-in --'}
-                </option>
-                {availableRoomsForType.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {isMarathi ? `खोली ${r.number} (मजला ${r.floor}) · ${r.status}` : `Room ${r.number} (Floor ${r.floor}) · ${r.status}`}
-                  </option>
-                ))}
-              </select>
-              {fieldErrors.room && <p className="text-[11px] font-semibold text-rose-600 mt-1">{fieldErrors.room}</p>}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <Input
-                label={isMarathi ? 'प्रौढ व्यक्ती (Adults)' : 'Adults'}
-                type="number"
-                min="1"
-                max="10"
-                value={adults}
-                onChange={(e) => setAdults(parseInt(e.target.value, 10) || 1)}
-                required
-              />
-              <Input
-                label={isMarathi ? 'लहान मुले (Children)' : 'Children'}
-                type="number"
-                min="0"
-                max="10"
-                value={children}
-                onChange={(e) => setChildren(parseInt(e.target.value, 10) || 0)}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION 3: Guest Registration & Identity Verification */}
-        <div className="p-3.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 rounded-xl space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/60 pb-2">
+        {/* STEP 1: Guest Registration & 1-Click Aadhaar Scan */}
+        <div className="p-4 bg-emerald-50/40 dark:bg-slate-800/50 border-2 border-emerald-200/80 dark:border-slate-700/80 rounded-2xl space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-emerald-200/60">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-violet-600" />
-                <span>{isMarathi ? 'पाहुण्याची माहिती व पडताळणी' : 'Guest Details & Identity'}</span>
+              <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-black flex items-center justify-center">
+                1
+              </span>
+              <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100">
+                {isMarathi ? 'पाहुण्याची माहिती (Guest Details)' : 'Guest Details & Aadhaar Scan'}
               </span>
               {existingGuest && (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
@@ -673,33 +544,33 @@ export const NewBookingDialog: React.FC<NewBookingDialogProps> = ({
               )}
             </div>
 
-            {/* Quick Action Buttons: Scan Aadhaar & Verify Customer */}
-            <div className="flex items-center gap-1.5">
+            {/* Big Prominent Quick Actions */}
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setIsAadhaarScannerOpen(true)}
-                className="py-1 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                className="py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
                 title="Scan Aadhaar QR"
               >
-                <Camera className="w-3.5 h-3.5 text-emerald-600" />
-                <span>{isMarathi ? 'आधार स्कॅन' : 'Scan Aadhaar'}</span>
+                <Camera className="w-4 h-4" />
+                <span>{isMarathi ? 'आधार QR स्कॅन करा' : 'Scan Aadhaar QR'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setIsVerificationModalOpen(true)}
-                className={`py-1 px-2.5 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer border ${
+                className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border ${
                   isGuestVerified
                     ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                    : 'bg-violet-50 hover:bg-violet-100 text-violet-800 border-violet-300'
+                    : 'bg-white hover:bg-violet-50 text-violet-800 border-violet-300'
                 }`}
                 title="Verify Guest Authenticity"
               >
-                <ShieldCheck className={`w-3.5 h-3.5 ${isGuestVerified ? 'text-emerald-700' : 'text-violet-600'}`} />
+                <ShieldCheck className={`w-4 h-4 ${isGuestVerified ? 'text-emerald-700' : 'text-violet-600'}`} />
                 <span>
                   {isGuestVerified
                     ? isMarathi ? 'सत्यापित ✓' : 'Verified ✓'
-                    : isMarathi ? 'पडताळणी (OTP)' : 'Verify OTP'}
+                    : isMarathi ? 'OTP पडताळणी' : 'Verify OTP'}
                 </span>
               </button>
             </div>
@@ -707,7 +578,7 @@ export const NewBookingDialog: React.FC<NewBookingDialogProps> = ({
 
           {/* Verification / Aadhaar Status Pill */}
           {(isGuestVerified || scannedAadhaar) && (
-            <div className="p-2.5 bg-emerald-50/80 border border-emerald-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+            <div className="p-2.5 bg-white border border-emerald-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span className="font-bold">
@@ -785,6 +656,148 @@ export const NewBookingDialog: React.FC<NewBookingDialogProps> = ({
               required
               error={fieldErrors.guestName}
             />
+          </div>
+        </div>
+
+        {/* STEP 2: Room Selection & Stay Dates */}
+        <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 rounded-2xl space-y-3">
+          <div className="flex items-center justify-between pb-2 border-b border-slate-200/60">
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-full bg-slate-800 text-white text-xs font-black flex items-center justify-center">
+                2
+              </span>
+              <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100">
+                {isMarathi ? 'खोली आणि तारखा (Room & Dates)' : 'Room & Stay Dates'}
+              </span>
+            </div>
+            <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-800 font-mono">
+              {nights} {isMarathi ? 'रात्र(ी)' : 'Night(s)'}
+            </span>
+          </div>
+
+          <RoomCategorySelector
+            businessId={businessId}
+            roomTypes={roomTypes}
+            selectedRoomTypeId={selectedRoomTypeId}
+            onChange={handleCategoryChange}
+            onRefreshRoomTypes={loadRoomsData}
+            label={isMarathi ? 'खोलीचा प्रकार' : 'Room Category'}
+            required
+            error={fieldErrors.category}
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div>
+              <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1">
+                {isMarathi ? 'खोली निवडा (Room Number)' : 'Select Available Room'}{' '}
+                {mode === 'walkin' && <span className="text-rose-500">*</span>}
+              </label>
+              <select
+                className={`w-full bg-white dark:bg-slate-900 border text-slate-900 dark:text-slate-100 rounded-lg px-3 py-2 text-xs font-semibold focus:outline-none focus:border-violet-600 min-h-[38px] cursor-pointer ${
+                  fieldErrors.room ? 'border-rose-400 bg-rose-50/20' : 'border-slate-300'
+                }`}
+                value={selectedRoomId}
+                onChange={(e) => {
+                  setSelectedRoomId(e.target.value);
+                  if (fieldErrors.room) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.room;
+                      return next;
+                    });
+                  }
+                }}
+              >
+                <option value="">
+                  {mode === 'walkin'
+                    ? isMarathi
+                      ? '-- खोली निवडा (आवश्यक) --'
+                      : '-- Choose an available room --'
+                    : isMarathi
+                    ? '-- चेक-इनच्या वेळी खोली द्या --'
+                    : '-- Assign room at check-in --'}
+                </option>
+                {availableRoomsForType.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {isMarathi ? `खोली ${r.number} (मजला ${r.floor}) · ${r.status}` : `Room ${r.number} (Floor ${r.floor}) · ${r.status}`}
+                  </option>
+                ))}
+              </select>
+              {fieldErrors.room && <p className="text-[11px] font-semibold text-rose-600 mt-1">{fieldErrors.room}</p>}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <Input
+                label={isMarathi ? 'प्रौढ व्यक्ती (Adults)' : 'Adults'}
+                type="number"
+                min="1"
+                max="10"
+                value={adults}
+                onChange={(e) => setAdults(parseInt(e.target.value, 10) || 1)}
+                required
+              />
+              <Input
+                label={isMarathi ? 'लहान मुले (Children)' : 'Children'}
+                type="number"
+                min="0"
+                max="10"
+                value={children}
+                onChange={(e) => setChildren(parseInt(e.target.value, 10) || 0)}
+              />
+            </div>
+          </div>
+
+          {/* Dates Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <StayDatePicker
+              label={isMarathi ? 'चेक-इन तारीख' : 'Check-in Date'}
+              value={checkInDate}
+              onChange={setCheckInDate}
+              minDate={todayStr}
+              required
+              error={fieldErrors.checkInDate}
+            />
+            <StayDatePicker
+              label={isMarathi ? 'चेक-आउट तारीख' : 'Check-out Date'}
+              value={checkOutDate}
+              onChange={setCheckOutDate}
+              minDate={checkInDate || todayStr}
+              required
+              error={fieldErrors.checkOutDate}
+            />
+          </div>
+
+          {/* Optional Time Adjustment Toggle (hidden by default to reduce clutter) */}
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setShowTimeAdjust(!showTimeAdjust)}
+              className="text-[11px] font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
+            >
+              <Clock className="w-3 h-3" />
+              <span>
+                {showTimeAdjust
+                  ? isMarathi ? 'वेळ लपवा ▲' : 'Hide check-in/out times ▲'
+                  : isMarathi ? `वेळ बदला (सध्या: ${checkInTime} - ${checkOutTime}) ▼` : `Adjust times (Default: ${checkInTime} - ${checkOutTime}) ▼`}
+              </span>
+            </button>
+
+            {showTimeAdjust && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2 pt-2 border-t border-slate-200/60">
+                <StayTimePicker
+                  label={isMarathi ? 'चेक-इन वेळ' : 'Check-in Time'}
+                  value={checkInTime}
+                  onChange={setCheckInTime}
+                  defaultType="checkin"
+                />
+                <StayTimePicker
+                  label={isMarathi ? 'चेक-आउट वेळ' : 'Check-out Time'}
+                  value={checkOutTime}
+                  onChange={setCheckOutTime}
+                  defaultType="checkout"
+                />
+              </div>
+            )}
           </div>
         </div>
 
