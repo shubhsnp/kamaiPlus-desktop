@@ -24,8 +24,11 @@
     "release:github": "node scripts/publish_github_release.mjs"
   },
   "dependencies": {
+    "@types/pako": "^2.0.4",
     "@whiskeysockets/baileys": "7.0.0-rc14",
     "electron-updater": "^6.8.9",
+    "jsqr": "^1.4.0",
+    "pako": "^3.0.3",
     "react-virtuoso": "^4.18.14",
     "use-debounce": "^10.1.1",
     "v8-compile-cache": "^2.4.0"

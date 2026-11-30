@@ -1,3 +1,5 @@
+import * as pako from 'pako';
+
 /**
  * Aadhaar QR Parser Service
  *
@@ -7,7 +9,7 @@
  * 3. mAadhaar digital displays
  *
  * Supports:
- * - UIDAI Secure QR Code (BigInteger decimal string -> byte stream -> zlib/deflate decompressed fields)
+ * - UIDAI Secure QR Code (BigInteger decimal string / Base64 / Hex / byte stream -> zlib/deflate decompressed fields)
  * - XML-based QR codes (<PrintLetterBarcodeData ... />)
  * - JSON and key-value plain text formats
  *
@@ -70,13 +72,50 @@ function bigIntStringToBytes(bigIntStr: string): Uint8Array | null {
 }
 
 /**
+ * Convert Hex or Base64 or binary string to Uint8Array bytes
+ */
+function rawStringToBytes(str: string): Uint8Array | null {
+  try {
+    const clean = str.trim();
+    // 1. Try Hex
+    if (/^[0-9a-fA-F]{100,}$/.test(clean) && clean.length % 2 === 0) {
+      const len = clean.length / 2;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = parseInt(clean.substring(i * 2, i * 2 + 2), 16);
+      }
+      return bytes;
+    }
+    // 2. Try Base64
+    if (/^[A-Za-z0-9+/=]{100,}$/.test(clean)) {
+      try {
+        const binary = atob(clean);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        return bytes;
+      } catch {}
+    }
+    // 3. Try raw binary char codes if string contains non-ASCII characters
+    if (str.length > 100) {
+      const bytes = new Uint8Array(str.length);
+      for (let i = 0; i < str.length; i++) {
+        bytes[i] = str.charCodeAt(i) & 0xff;
+      }
+      return bytes;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Decompress deflate/gzip/raw compressed bytes using pako
  */
 function decompressDeflateBytes(bytes: Uint8Array): Uint8Array | null {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const pako = require('pako');
-
     // 1. Try standard inflate (auto-detects zlib and gzip headers)
     try {
       const decompressed = pako.inflate(bytes);
@@ -157,18 +196,24 @@ function extractSecureQrFields(decompressed: Uint8Array): { fields: string[]; ph
 }
 
 /**
- * Parse modern UIDAI Secure QR Code (BigInt decimal or byte stream)
+ * Parse modern UIDAI Secure QR Code (BigInt decimal, Base64, Hex, or byte stream)
  */
 async function parseSecureAadhaarQr(rawInput: string): Promise<AadhaarParsedData | null> {
   try {
     const clean = rawInput.trim();
 
-    // Secure QR codes consist of a continuous numeric string (typically 300 to 5000 digits)
-    if (!/^\d{200,}$/.test(clean)) {
-      return null;
+    let bytes: Uint8Array | null = null;
+
+    // 1. Try BigInt decimal string (typical UIDAI numeric mode QR)
+    if (/^\d{200,}$/.test(clean)) {
+      bytes = bigIntStringToBytes(clean);
     }
 
-    const bytes = bigIntStringToBytes(clean);
+    // 2. Fallback to raw/hex/base64 byte conversion if not pure numeric
+    if (!bytes && clean.length > 100) {
+      bytes = rawStringToBytes(clean);
+    }
+
     if (!bytes || bytes.length === 0) return null;
 
     const decompressed = decompressDeflateBytes(bytes);
