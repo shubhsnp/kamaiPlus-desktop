@@ -33,6 +33,7 @@ import {
   BarChart3,
   LogOut,
   Sparkles,
+  MapPin,
 } from 'lucide-react';
 import { APP_VERSION } from '@/lib/constants/version';
 import { cn } from '@/lib/utils';
@@ -131,6 +132,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           { href: '/khata', label: tr('Khata Ledger'), icon: BookOpen, iconBg: 'bg-amber-100 text-amber-800', activeIcon: 'text-amber-300' },
           { href: '/customers', label: tr('Customers'), icon: Users, iconBg: 'bg-sky-100 text-sky-800', activeIcon: 'text-sky-300' },
           { href: '/settings?tab=staff', label: tr('Staff'), icon: UserCheck, iconBg: 'bg-indigo-100 text-indigo-800', activeIcon: 'text-indigo-300' },
+        ],
+      },
+      {
+        title: tr('Growth & Google'),
+        dotColor: 'bg-sky-500',
+        items: [
+          { href: '/google-profile', label: tr('Google Profile'), icon: MapPin, iconBg: 'bg-sky-100 text-sky-800', activeIcon: 'text-sky-300' },
         ],
       },
       {
